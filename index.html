@@ -597,6 +597,7 @@ const pid = params.get('p') || '10200366';
 const isAdmin = params.get('admin') === '1';
 let currentProd = null;
 let currentTerm = 5;
+let currentCycle = null;  // 수수료표 가격 제품의 선택한 방문점검주기(개월)
 // ===== 화면 전환 (히스토리 관리) =====
 const SCROLL_POS = {};           // 화면별 스크롤 위치 기억 (뒤로가기 시 복원)
 const TAB_OF_SCREEN = {mainScreen:'home', catScreen:'products', listScreen:'products'};
@@ -904,7 +905,12 @@ function renderProdList(catName, subcat) {
 function getPriceByTerm(p, term) {
   const months = TERM_MONTHS[term] || 60;
   const mk = 'm' + months;
-  if (p.allTermPrices && p.allTermPrices[mk]) return p.allTermPrices[mk];
+  if (p.allTermPrices && p.allTermPrices[mk]) {
+    const t = p.allTermPrices[mk];
+    // 점검주기 옵션(opts)이 여러 개면 선택한 주기의 가격으로 (2026-12-02)
+    const o = (t.opts || []).find(function (x) { return x.cycle === currentCycle; });
+    return o ? Object.assign({}, t, o) : t;
+  }
   if (term === (p.baseYears || 5)) {
     return { base: p.autoPrice, promo: p.autoPromoPrice, promoNote: p.autoPromoNote, card: p.card, hasDiscount: p.hasDiscount };
   }
@@ -964,7 +970,7 @@ function renderPriceArea(p, term) {
   const monthly = promo || base;
   const rate = (promo && base) ? Math.round((1 - promo / base) * 100) : 0;
   head.innerHTML =
-    '<div class="ph-label">예상 혜택가 · ' + (TERM_MONTHS[term] || 60) + '개월 약정' + (t.cycle ? ' · 방문점검 ' + t.cycle + '개월' : '') + '</div>' +
+    '<div class="ph-label">예상 혜택가 · ' + (t.contract || TERM_MONTHS[term] || 60) + '개월 약정' + (t.contract && t.contract !== TERM_MONTHS[term] ? ' (의무 ' + TERM_MONTHS[term] + ')' : '') + (t.cycle != null ? ' · ' + cycleLabel(t.cycle) : '') + '</div>' +
     (promo ? '<div><span class="ph-rate">' + rate + '%</span><span class="ph-origin">월 ' + base.toLocaleString() + '원</span></div>' : '') +
     '<div class="ph-main">월 ' + monthly.toLocaleString() + '<span>원</span></div>' +
     (card ? '<div class="ph-card">제휴카드 혜택가 <b>월 ' + card.toLocaleString() + '원~</b></div>'
@@ -1080,7 +1086,9 @@ function renderTermOpts(p) {
   terms.forEach(function (y) {
     const div = document.createElement('div');
     div.className = 'op-pill' + (y === currentTerm ? ' active' : '');
-    div.innerHTML = '<span class="chk">✓</span>' + TERM_MONTHS[y] + '개월';
+    const tt = p.allTermPrices && p.allTermPrices['m' + TERM_MONTHS[y]];
+    const ct = tt && tt.contract;
+    div.innerHTML = '<span class="chk">✓</span>' + (ct && ct !== TERM_MONTHS[y] ? ct + '개월 · 의무 ' + TERM_MONTHS[y] : TERM_MONTHS[y] + '개월');
     div.addEventListener('click', function () {
       currentTerm = y;
       renderTermOpts(p);
@@ -1088,13 +1096,27 @@ function renderTermOpts(p) {
     });
     grid.appendChild(div);
   });
-  // 선택한 계약기간 가격의 방문점검주기 (수수료표 S규정 기준, 2026-12-02)
-  const cur = getPriceByTerm(p, currentTerm);
-  const cyc = cur && parseInt(cur.cycle) || 0;
-  if (cyc > 0) {
-    wrap.insertAdjacentHTML('beforeend', '<div class="op-label">방문점검주기</div><div class="op-grid"><div class="op-pill active"><span class="chk">✓</span>' + cyc + '개월마다 방문점검</div></div>');
-  }
+  // 방문점검주기 (수수료표 S규정의 주기 전부, 2026-12-02) — 고르면 그 주기 가격으로
+  const base = p.allTermPrices && p.allTermPrices['m' + TERM_MONTHS[currentTerm]];
+  if (!base) return;
+  const opts = (base.opts && base.opts.length) ? base.opts : (base.cycle != null ? [{ cycle: base.cycle }] : []);
+  if (!opts.some(function (o) { return o.cycle === currentCycle; })) currentCycle = base.cycle;
+  if (!opts.length || (opts.length === 1 && !opts[0].cycle)) return;
+  let h = '<div class="op-label">방문점검주기' + (opts.length > 1 ? ' <span class="req">(필수)</span>' : '') + '</div><div class="op-grid" id="dCycOpts">';
+  opts.forEach(function (o) {
+    h += '<div class="op-pill' + (o.cycle === currentCycle ? ' active' : '') + '" data-cy="' + o.cycle + '"><span class="chk">✓</span>' + cycleLabel(o.cycle) + '</div>';
+  });
+  wrap.insertAdjacentHTML('beforeend', h + '</div>');
+  document.getElementById('dCycOpts').addEventListener('click', function (e) {
+    const pill = e.target.closest('.op-pill');
+    if (!pill) return;
+    currentCycle = parseInt(pill.dataset.cy);
+    renderTermOpts(p);
+    renderPriceArea(p, currentTerm);
+  });
 }
+// 점검주기 표시 문구 — 0개월 = 방문점검 없음
+function cycleLabel(c) { c = parseInt(c) || 0; return c > 0 ? c + '개월마다 방문점검' : '방문점검 없음'; }
 /* ===== 옵션조합 (규정 × 계약기간 × 관리유형/점검주기) =====
    공식몰 크롤링 데이터(rule 없음)와 수수료표 rental_fee 변환 데이터(rule: A/S/H/P/J) 둘 다 지원 */
 let selCombo = null;
@@ -1159,10 +1181,11 @@ function renderOfficialOpts(p) {
   const hasCycle = manageKeys.some(function (k) { return (parseInt(k.split('|')[1]) || 0) > 0; });
   if (manageKeys.length > 1 || hasCycle) {
     html += '<div class="op-label">관리유형 · 방문점검주기 <span class="req">(필수)</span></div><div class="op-grid">';
+    manageKeys.sort(function (a, b) { const x = parseInt(a.split('|')[1]) || 99, y = parseInt(b.split('|')[1]) || 99; return x - y; });
     manageKeys.forEach(function (k) {
       const parts = k.split('|');
       const cycleNum = parseInt(parts[1]) || 0;
-      const lbl = parts[0] + (cycleNum > 0 ? ' · ' + cycleNum + '개월 점검' : '');
+      const lbl = (parts[0] ? parts[0] + ' · ' : '') + (cycleNum > 0 ? cycleNum + '개월 점검' : '방문점검 없음');
       const on = comboManageKey(selCombo) === k;
       html += '<div class="op-pill' + (on ? ' active' : '') + '" data-mg="' + k + '"><span class="chk">✓</span>' + lbl + '</div>';
     });
@@ -1200,7 +1223,7 @@ function renderOfficialPrice(p) {
   const topCard = (p.official.cards && p.official.cards[0]) || null;
   const monthly = isPromoCombo ? rep.sale : fee;
   const cyc = parseInt(selCombo.cycle || '0') || 0;
-  let html = '<div class="ph-label">월 렌탈료 · ' + selCombo.term + '개월 약정 · ' + selCombo.manage + (cyc ? ' ' + cyc + '개월 점검' : '') + (selCombo.rule ? ' · ' + (RULE_LABEL[selCombo.rule] || selCombo.rule).replace('🎁 ', '') : '') + '</div>';
+  let html = '<div class="ph-label">월 렌탈료 · ' + selCombo.term + '개월 약정 · ' + (selCombo.manage ? selCombo.manage + ' ' : '') + (cyc ? cyc + '개월 점검' : '방문점검 없음') + (selCombo.rule ? ' · ' + (RULE_LABEL[selCombo.rule] || selCombo.rule).replace('🎁 ', '') : '') + '</div>';
   if (isPromoCombo) {
     html += '<div><span class="ph-rate">' + (rep.rate || Math.round((1 - rep.sale / fee) * 100)) + '%</span><span class="ph-origin">월 ' + fee.toLocaleString() + '원</span></div>';
   }
@@ -1291,6 +1314,7 @@ document.getElementById('dMoreBtn').addEventListener('click', () => {
 // ===== 상세 화면 열기 =====
 function openDetail(p, pushHistory = true) {
   currentProd = p;
+  currentCycle = null;
   currentTerm = pickDefaultTerm(p);
   document.getElementById('dImg').src = p.img;
   document.getElementById('dTopName').textContent = p.name;
