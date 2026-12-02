@@ -964,7 +964,7 @@ function renderPriceArea(p, term) {
   const monthly = promo || base;
   const rate = (promo && base) ? Math.round((1 - promo / base) * 100) : 0;
   head.innerHTML =
-    '<div class="ph-label">예상 혜택가 · ' + (TERM_MONTHS[term] || 60) + '개월 약정</div>' +
+    '<div class="ph-label">예상 혜택가 · ' + (TERM_MONTHS[term] || 60) + '개월 약정' + (t.cycle ? ' · 방문점검 ' + t.cycle + '개월' : '') + '</div>' +
     (promo ? '<div><span class="ph-rate">' + rate + '%</span><span class="ph-origin">월 ' + base.toLocaleString() + '원</span></div>' : '') +
     '<div class="ph-main">월 ' + monthly.toLocaleString() + '<span>원</span></div>' +
     (card ? '<div class="ph-card">제휴카드 혜택가 <b>월 ' + card.toLocaleString() + '원~</b></div>'
@@ -1083,12 +1083,17 @@ function renderTermOpts(p) {
     div.innerHTML = '<span class="chk">✓</span>' + TERM_MONTHS[y] + '개월';
     div.addEventListener('click', function () {
       currentTerm = y;
-      grid.querySelectorAll('.op-pill').forEach(function (el) { el.classList.remove('active'); });
-      div.classList.add('active');
+      renderTermOpts(p);
       renderPriceArea(p, y);
     });
     grid.appendChild(div);
   });
+  // 선택한 계약기간 가격의 방문점검주기 (수수료표 S규정 기준, 2026-12-02)
+  const cur = getPriceByTerm(p, currentTerm);
+  const cyc = cur && parseInt(cur.cycle) || 0;
+  if (cyc > 0) {
+    wrap.insertAdjacentHTML('beforeend', '<div class="op-label">방문점검주기</div><div class="op-grid"><div class="op-pill active"><span class="chk">✓</span>' + cyc + '개월마다 방문점검</div></div>');
+  }
 }
 /* ===== 옵션조합 (규정 × 계약기간 × 관리유형/점검주기) =====
    공식몰 크롤링 데이터(rule 없음)와 수수료표 rental_fee 변환 데이터(rule: A/S/H/P/J) 둘 다 지원 */
@@ -1150,7 +1155,9 @@ function renderOfficialOpts(p) {
     html += '<div class="op-pill' + (on ? ' active' : '') + '" data-tk="' + k + '"><span class="chk">✓</span>' + lbl + '</div>';
   });
   html += '</div>';
-  if (manageKeys.length > 1) {
+  // 점검주기가 하나뿐이어도 보이게 (2026-12-02 플래너 의견) — 주기 정보가 없으면(0) 숨김
+  const hasCycle = manageKeys.some(function (k) { return (parseInt(k.split('|')[1]) || 0) > 0; });
+  if (manageKeys.length > 1 || hasCycle) {
     html += '<div class="op-label">관리유형 · 방문점검주기 <span class="req">(필수)</span></div><div class="op-grid">';
     manageKeys.forEach(function (k) {
       const parts = k.split('|');
