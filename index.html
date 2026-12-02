@@ -718,6 +718,15 @@ function applyShopData(data) {
     renderAdminAll();
   }
   renderFeatured();
+  // 저장해 둔 옛 데이터로 상세를 먼저 연 경우, 새 데이터가 오면 그 상세를 새 값으로 다시 그림 (2026-12-02)
+  if (currentProd && currentScreenId() === 'detailScreen') {
+    const np = (data.allProducts || data.products || []).find(function (x) { return x.id === currentProd.id; });
+    if (np && JSON.stringify(np) !== JSON.stringify(currentProd)) {
+      currentProd = np; selCombo = null; selBuyIdx = null;
+      document.getElementById('dImg').src = np.img;
+      renderSaleTabs(np); renderDetailPriceUI(np);
+    }
+  }
   const prodParam = params.get('prod');
   if (prodParam && !window.__prodOpened) {
     const target = ALL_PRODUCTS.find(p => p.id === prodParam);
